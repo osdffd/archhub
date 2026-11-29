@@ -22,3 +22,4 @@ DHCP=yes
 N
 systemctl enable systemd-networkd systemd-resolved seatd archhub
 pacman -Scc --noconfirm; rm -rf /var/cache/pacman/pkg/*
+gpgconf --homedir /etc/pacman.d/gnupg --kill all || true; pkill gpg-agent || true; pkill dirmngr || true

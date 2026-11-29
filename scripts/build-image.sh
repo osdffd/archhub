@@ -10,11 +10,11 @@ curl -fL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz -o "$W
 bsdtar -xpf "$W/rootfs.tgz" -C "$R"
 
 install -D launcher/gamehub.py "$R/opt/archhub/gamehub.py"
-install -D guest/archhub.service "$R/etc/systemd/system/archhub.service"
+install -D -m644 guest/archhub.service "$R/etc/systemd/system/archhub.service"
 install -m755 scripts/chroot-setup.sh "$R/root/chroot-setup.sh"
 [ "$(uname -m)" = aarch64 ] || cp /usr/bin/qemu-aarch64-static "$R/usr/bin/"
 
-cleanup() { umount -R "$R/proc" "$R/sys" "$R/dev" 2>/dev/null || true; }
+cleanup() { for m in proc sys dev; do umount -Rl "$R/$m" 2>/dev/null || true; done; }
 trap cleanup EXIT
 mount -t proc proc "$R/proc"; mount --rbind /sys "$R/sys"; mount --rbind /dev "$R/dev"
 rm -f "$R/etc/resolv.conf"; echo "nameserver 1.1.1.1" > "$R/etc/resolv.conf"
