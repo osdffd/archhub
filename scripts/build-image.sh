@@ -28,6 +28,6 @@ cp "$R/boot/Image" "$OUT/kernel"; cp "$R/boot/initramfs-linux.img" "$OUT/initram
 
 truncate -s 6G "$W/disk.img"
 mkfs.ext4 -q -L archhub -d "$R" "$W/disk.img"
-zstd -19 -T0 -f "$W/disk.img" -o "$OUT/disk.img.zst"
+cp "$W/disk.img" "$OUT/disk.img"
 ls -lh "$OUT"
 chmod -R a+rX "$OUT"

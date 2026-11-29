@@ -1,12 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Запуск ArchHub. Экран: VNC-клиент (bVNC/RealVNC) -> 127.0.0.1:5900
+# Запуск ArchHub в QEMU. Экран: VNC-клиент -> 127.0.0.1:5900 (в RealVNC: 127.0.0.1:0). SSH: порт 2222.
 cd $HOME/archhub
 termux-wake-lock
 exec qemu-system-aarch64 \
-  -M virt -cpu max -smp 4 -m 2560 -accel tcg,thread=multi \
-  -kernel kernel -initrd initramfs -append "root=/dev/vda rw console=ttyAMA0 quiet" \
+  -M virt -cpu max,pauth-impdef=on -smp 4 -m 2048 -accel tcg,thread=multi \
+  -kernel kernel -append "root=/dev/vda rw rootwait console=ttyAMA0 consoleblank=0" \
   -drive file=disk.img,if=none,format=raw,id=hd -device virtio-blk-pci,drive=hd \
   -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device usb-tablet \
-  -device virtio-net-pci,netdev=n -netdev user,id=n \
-  -device intel-hda -device hda-duplex -audiodev none,id=a \
+  -device virtio-net-pci,netdev=n -netdev user,id=n,hostfwd=tcp::2222-:22 \
   -display vnc=127.0.0.1:0 -serial mon:stdio

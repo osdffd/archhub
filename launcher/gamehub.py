@@ -1,6 +1,87 @@
 #!/usr/bin/env python3
 """ArchHub — игровая оболочка (клон GameHub) на pygame/SDL2. Работает без X/Wayland (kmsdrm)."""
-import json, os, subprocess, time, glob, pygame
+import json, os, subprocess, time, glob, select, struct, fcntl, atexit
+# Режим кадрового буфера: рисуем сами и пишем кадр в /dev/fb0 (не нужны kmsdrm/EGL/X11).
+FBDEV = os.environ.get("ARCHHUB_FB", "/dev/fb0")
+FBMODE = os.path.exists(FBDEV) and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+if FBMODE:
+    os.environ["SDL_VIDEODRIVER"] = "dummy"; os.environ["SDL_AUDIODRIVER"] = "dummy"
+import pygame
+
+TOBYTES = getattr(pygame.image, "tobytes", None) or pygame.image.tostring
+FONTS = ["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+KEYS = {1: pygame.K_ESCAPE, 28: pygame.K_RETURN, 14: pygame.K_BACKSPACE, 105: pygame.K_LEFT,
+        106: pygame.K_RIGHT, 103: pygame.K_UP, 108: pygame.K_DOWN}
+CHARS = {57: " "}
+for _b, _row in ((16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm"), (2, "1234567890")):
+    for _i, _c in enumerate(_row): CHARS[_b + _i] = _c
+PADBTN = {0x130: 0, 0x131: 1, 0x133: 2}  # A, B, X
+
+
+class FB:
+    def __init__(s, path):
+        s.f = open(path, "r+b", buffering=0)
+        d = "/sys/class/graphics/" + os.path.basename(path)
+        def rd(n, dflt):
+            try: return open(f"{d}/{n}").read().strip()
+            except OSError: return dflt
+        env = os.environ.get("ARCHHUB_FBSIZE")  # для проверки: ШxВxBPPxSTRIDE
+        if env: s.w, s.h, s.bpp, s.stride = map(int, env.split("x"))
+        else:
+            s.w, s.h = map(int, rd("virtual_size", "1280,720").split(","))
+            s.bpp = int(rd("bits_per_pixel", "32")); s.stride = int(rd("stride", str(s.w * 4)))
+        try: fcntl.ioctl(0, 0x4B3A, 1); atexit.register(lambda: fcntl.ioctl(0, 0x4B3A, 0))  # консоль не рисует поверх
+        except OSError: pass
+    def show(s, surf):
+        data = TOBYTES(surf, "BGRA"); row = s.w * 4
+        if s.stride != row:
+            data = b"".join(data[i:i + row] + b"\0" * (s.stride - row) for i in range(0, len(data), row))
+        s.f.seek(0); s.f.write(data)
+
+
+class Pointer:
+    # Читает /dev/input/event*: мышь, планшет (QEMU), тачскрин, клавиатуру, геймпад -> события pygame.
+    def __init__(s, w, h):
+        s.w, s.h, s.x, s.y, s.down, s.cursor, s.moved, s.fds = w, h, w // 2, h // 2, False, False, False, {}
+        for p in sorted(glob.glob("/dev/input/event*")):
+            try: fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError: continue
+            mx = {}
+            for code in (0, 1, 0x35, 0x36):
+                try: mx[code] = struct.unpack("6i", fcntl.ioctl(fd, 0x80184540 + code, bytes(24)))[2]
+                except OSError: pass
+            s.fds[fd] = mx
+    def poll(s, timeout):
+        out = []
+        if not s.fds: time.sleep(timeout); return out
+        for fd in select.select(list(s.fds), [], [], timeout)[0]:
+            try: data = os.read(fd, 24 * 64)
+            except OSError: continue
+            for off in range(0, len(data) - 23, 24):
+                _, _, t, c, v = struct.unpack_from("llHHi", data, off)
+                out += s.conv(s.fds[fd], t, c, v)
+        return out
+    def conv(s, mx, t, c, v):
+        E, ev = pygame.event.Event, []
+        if t == 3:  # EV_ABS
+            if c in (0, 0x35) and mx.get(c): s.x = int(v * (s.w - 1) / mx[c]); s.moved = True
+            elif c in (1, 0x36) and mx.get(c): s.y = int(v * (s.h - 1) / mx[c]); s.moved = True
+            elif c == 0x10 and v: ev.append(E(pygame.JOYHATMOTION, value=(v, 0)))
+        elif t == 2:  # EV_REL
+            if c == 0: s.x = max(0, min(s.w - 1, s.x + v))
+            elif c == 1: s.y = max(0, min(s.h - 1, s.y + v))
+            s.cursor = s.moved = True
+        elif t == 1 and v != 2:  # EV_KEY
+            if c in (0x110, 0x14a):
+                s.down = bool(v); s.cursor = s.cursor or c == 0x110
+                ev.append(E(pygame.MOUSEBUTTONDOWN if v else pygame.MOUSEBUTTONUP, pos=(s.x, s.y), button=1))
+            elif c == 0x111 and v: ev.append(E(pygame.MOUSEBUTTONDOWN, pos=(s.x, s.y), button=3))
+            elif c in PADBTN and v: ev.append(E(pygame.JOYBUTTONDOWN, button=PADBTN[c]))
+            elif v and c in KEYS: ev.append(E(pygame.KEYDOWN, key=KEYS[c], unicode=""))
+            elif v and c in CHARS: ev.append(E(pygame.KEYDOWN, key=ord(CHARS[c]), unicode=CHARS[c]))
+        return ev
+
 
 CFG = os.path.expanduser("~/.config/archhub"); DB = f"{CFG}/state.json"
 BG, PANEL, ACC, TXT, DIM = (12, 12, 14), (32, 32, 36), (30, 120, 220), (235, 235, 240), (140, 140, 150)
@@ -12,7 +93,9 @@ MENU = ["Настройки PC-игры", "Добавить на рабочий 
 class App:
     def __init__(s):
         pygame.init(); pygame.display.set_caption("ArchHub")
-        s.scr = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+        s.fb = FB(FBDEV) if FBMODE else None
+        if s.fb: s.scr = pygame.display.set_mode((s.fb.w, s.fb.h))
+        else: s.scr = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         s.W, s.H = s.scr.get_size(); s.k = s.H / 720
         s.fonts, s.hits, s.imgs = {}, [], {}
         os.makedirs(CFG, exist_ok=True)
@@ -26,7 +109,9 @@ class App:
 
     def font(s, n):
         n = int(n * s.k)
-        if n not in s.fonts: s.fonts[n] = pygame.font.SysFont("dejavusans,notosans", n)
+        if n not in s.fonts:
+            ff = [p for p in FONTS if os.path.exists(p)]
+            s.fonts[n] = pygame.font.Font(ff[0], n) if ff else pygame.font.SysFont("dejavusans,notosans", n)
         return s.fonts[n]
 
     def text(s, t, n, pos, c=TXT, anchor="topleft"):
@@ -94,7 +179,7 @@ class App:
         else: s.store, s.sel = i, 0
 
     # ---------- отрисовка ----------
-    def draw(s):
+    def draw(s, cur=None):
         s.hits = []; s.scr.fill(BG); s.poll()
         k = s.k; x = 24 * k
         for i, t in enumerate(TABS):
@@ -104,7 +189,10 @@ class App:
         [s.draw_library, s.draw_stub, s.draw_home, s.draw_stats, s.draw_profile][s.tab]()
         if s.proc: s.text("● Игра запущена", 13, (s.W // 2, 14 * k), (90, 220, 120), "midtop")
         if s.modal: s.draw_modal()
-        pygame.display.flip()
+        if s.fb:
+            if cur and cur.cursor: pygame.draw.circle(s.scr, (255, 255, 255), (cur.x, cur.y), int(7 * s.k), 2)
+            s.fb.show(s.scr)
+        else: pygame.display.flip()
 
     def draw_library(s):
         W, H, k = s.W, s.H, s.k; gl = s.games()
@@ -243,7 +331,17 @@ class App:
             elif e.button == 1: s.modal = None
         return True
 
+    def run_fb(s):
+        ptr, last, dirty, go = Pointer(s.W, s.H), 0, True, True
+        while go:
+            for e in ptr.poll(0.1 if s.down else 0.25):
+                go = s.handle(e) and go; dirty = True
+            if ptr.moved: dirty, ptr.moved = ptr.cursor or dirty, False
+            if s.down and time.time() - s.down[1] > 0.55: s.fire(s.down[0], 2); s.down = None; dirty = True
+            if dirty or time.time() - last > 1: s.draw(ptr); last, dirty = time.time(), False
+
     def run(s):
+        if s.fb: return s.run_fb()
         for i in range(pygame.joystick.get_count()): pygame.joystick.Joystick(i).init()
         go = True
         while go:
