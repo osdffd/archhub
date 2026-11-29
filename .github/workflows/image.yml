@@ -24,5 +24,6 @@ jobs:
           path: |
             out/kernel
             out/disk.img
+            out/QEMU_EFI.fd
           compression-level: 6
           retention-days: 7
