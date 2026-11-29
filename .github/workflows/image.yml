@@ -1,0 +1,27 @@
+# Сборка образа Arch Linux ARM + ArchHub в облаке GitHub.
+# Запуск: вкладка Actions -> "Arch image" -> Run workflow, либо из Termux: gh workflow run image.yml
+# Результат: релиз "latest" с файлами kernel, initramfs, disk.img.zst
+name: Arch image
+on:
+  workflow_dispatch:
+  push:
+    tags: ['img*']
+permissions:
+  contents: write
+jobs:
+  image:
+    # Нативный arm64-раннер (бесплатен для ПУБЛИЧНЫХ репозиториев). Для приватного поставьте ubuntu-24.04:
+    # скрипт сам подключит qemu-user (будет медленнее).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Собрать образ
+        run: sudo bash scripts/build-image.sh
+      - name: Опубликовать релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest out/kernel out/initramfs out/disk.img.zst \
+            --title "ArchHub image" --notes "Arch Linux ARM + ArchHub. kernel, initramfs, disk.img.zst"

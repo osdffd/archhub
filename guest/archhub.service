@@ -1,0 +1,16 @@
+[Unit]
+Description=ArchHub shell
+After=systemd-user-sessions.service seatd.service systemd-logind.service
+Conflicts=getty@tty1.service
+[Service]
+User=game
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+TTYReset=yes
+Environment=SDL_VIDEODRIVER=kmsdrm XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/game
+ExecStartPre=+/usr/bin/install -d -o game -g game /run/user/1000
+ExecStart=/usr/bin/python3 /opt/archhub/gamehub.py
+Restart=always
+[Install]
+WantedBy=multi-user.target
